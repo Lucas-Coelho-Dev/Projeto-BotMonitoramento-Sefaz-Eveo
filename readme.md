@@ -19,9 +19,9 @@ Um bot autônomo em **TypeScript (Node.js)** que realiza testes contínuos a cad
 ```mermaid
 graph TD
     subgraph S1["Fontes de Dados (Tripla Verificação SEFAZ)"]
-        A["Ping Direto HTTPS - Endpoints Estaduais"] -->|Peso 4.0| D["Mecanismo de Consenso"]
+        A["Ping Direto TCP + HTTPS - Endpoints Estaduais"] -->|Peso 3.5| D["Mecanismo de Consenso"]
         B["Scraping Oficial Fazenda Nacional"] -->|Peso 2.0| D
-        C["API Pública Webmania"] -->|Peso 1.0| D
+        C["API Pública Webmania"] -->|Peso 1.5| D
     end
 
     subgraph S2["Núcleo de Processamento"]
@@ -43,14 +43,14 @@ graph TD
 
 ### A. Tripla Verificação com Consenso Ponderado
 Para evitar falsos positivos por falhas temporárias de rede de terceiros, o status final é determinado por votos ponderados:
-1. **Ping Direto HTTPS (Peso 4.0 — Peso Dominante):** Conecta diretamente aos endpoints WSDL dos Web Services estaduais (SP, RS, MG, PR, GO, etc.), verificando a disponibilidade real dos servidores.
+1. **Ping Direto TCP + HTTPS (Peso 3.5 — Fonte Principal):** Verifica primeiro a conectividade TCP e depois a resposta HTTPS dos endpoints estaduais (SP, RS, MG, PR, GO, etc.).
 2. **Fazenda Nacional (Peso 2.0):** Scraping do portal oficial do governo.
-3. **Webmania (Peso 1.0):** API JSON de confirmação cruzada.
+3. **Webmania (Peso 1.5):** API JSON de confirmação cruzada.
 
-> **Regra de Decisão:** O Ping Direto sozinho (4.0) tem autoridade soberana. Se a Fazenda ou Webmania oscilarem mas o Ping Direto confirmar status saudável, o bot permanece em estado **ONLINE** sem alarmes falsos.
+> **Regra de Decisão:** Fontes indisponíveis são excluídas da votação. Um estado é confirmado quando acumula mais da metade do peso disponível; um empate ponderado resulta em **INSTÁVEL**. Quando todas as fontes estão disponíveis, o Ping Direto precisa da concordância de pelo menos uma fonte externa para confirmar sozinho **ONLINE** ou **OFFLINE**.
 
 ### B. Proteção Anti-Flapping (Debounce em 3 Ciclos)
-Mudanças de estado (`ONLINE` → `INSTÁVEL` / `OFFLINE`) exigem **3 confirmações consecutivas** (3 minutos mantidos) antes de disparar alerta no canal. Flutuações de 1 ou 2 ciclos de rede são filtradas automaticamente.
+Mudanças de estado (`ONLINE` → `INSTÁVEL` / `OFFLINE`) exigem **3 confirmações consecutivas** antes de disparar alerta no canal. A recuperação exige **2 ciclos ONLINE consecutivos**. Flutuações curtas são filtradas automaticamente.
 
 ---
 
