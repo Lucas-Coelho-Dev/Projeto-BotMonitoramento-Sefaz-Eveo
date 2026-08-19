@@ -16,6 +16,7 @@ dist/
 # Cache
 .cache/
 *.tsbuildinfo
+.runtime/
 
 # Certificados digitais (A1)
 *.pfx

@@ -111,3 +111,32 @@ pm2 start dist/bot.js --name "sefaz-discord-bot"
 pm2 save
 pm2 startup
 ```
+
+---
+
+## 🛡️ 8. Proteção de Armazenamento
+
+O processo independente `StorageGuardian` verifica o volume principal a cada 5 minutos:
+
+| Uso do volume | Comportamento |
+|---:|---|
+| Abaixo de 80% | Apenas monitora |
+| 80% a 89,9% | Envia um aviso preventivo |
+| 90% a 94,9% | Remove logs com mais de 7 dias, em lotes de 100 MB |
+| 95% ou mais | Pode remover logs com mais de 24 horas até sair da faixa crítica |
+
+A limpeza sempre ordena os arquivos do mais antigo para o mais novo, mede novamente o
+volume depois de cada lote e para ao alcançar a meta de 85%. Somente arquivos de log em
+`./logs` e `~/.pm2/logs` participam por padrão. Links simbólicos, bancos, `.env`, certificados,
+código e arquivos modificados depois da varredura são preservados. O log mais novo de cada
+pasta também nunca é removido, pois ele pode ainda estar aberto por um processo.
+
+O deploy também instala e configura o `pm2-logrotate`, limitando cada log ativo a 50 MB,
+mantendo 14 rotações compactadas. Para testar sem excluir arquivos:
+
+```bash
+STORAGE_DRY_RUN=true npm run storage:check
+```
+
+Os limites, a idade mínima e as pastas autorizadas podem ser ajustados pelas variáveis
+`STORAGE_*` documentadas em `.env.example`.
