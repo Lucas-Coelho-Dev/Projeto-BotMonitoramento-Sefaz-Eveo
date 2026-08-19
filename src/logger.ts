@@ -37,7 +37,7 @@ const logger = winston.createLogger({
       filename: path.join(logsDir, "bot-%DATE%.log"),
       datePattern: "YYYY-MM-DD",
       maxFiles: "30d",
-      zippedArchive: false,
+      zippedArchive: true,
     }),
   ],
 });

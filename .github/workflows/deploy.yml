@@ -28,6 +28,16 @@ jobs:
             git pull origin main
             npm install
             npm run build
+
+            if [ ! -d "$HOME/.pm2/modules/pm2-logrotate" ]; then
+              pm2 install pm2-logrotate
+            fi
+            pm2 set pm2-logrotate:max_size 50M
+            pm2 set pm2-logrotate:retain 14
+            pm2 set pm2-logrotate:compress true
+            pm2 set pm2-logrotate:rotateInterval '0 0 * * *'
+
             pm2 restart BotSefazPDVTeste
+            pm2 startOrRestart ecosystem.storage.config.cjs
             pm2 save
             pm2 status

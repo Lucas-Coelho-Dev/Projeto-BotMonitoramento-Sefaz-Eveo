@@ -7,7 +7,11 @@
     "dev": "ts-node src/bot.ts",
     "build": "tsc",
     "start": "node dist/bot.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist/storage/StorageGuardian.test.js",
+    "storage:dev": "ts-node src/storage-guardian.ts",
+    "storage:start": "node dist/storage-guardian.js",
+    "storage:check": "node dist/storage-guardian.js --once"
   },
   "dependencies": {
     "axios": "^1.7.2",
