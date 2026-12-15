@@ -9,7 +9,7 @@ import { Message, TextChannel, EmbedBuilder, Colors } from "discord.js";
 import { BotCommand } from "./index";
 import { getMonitors } from "../bot";
 import { getIncidentsSince } from "../database";
-import { nowUtc, nowBrasilia } from "../monitors/BaseMonitor";
+import { nowUtc, nowBrasilia, dbTimeToBrasilia } from "../monitors/BaseMonitor";
 
 export const relatorioCommand: BotCommand = {
   name: "relatorio",
@@ -48,8 +48,8 @@ export const relatorioCommand: BotCommand = {
     } else {
       for (const inc of incidents.slice(0, 10)) {
         const statusEmoji = inc.status === "offline" ? "🔴" : "⚠️";
-        const startStr = inc.started_at?.substring(11, 16) ?? "?";
-        const endStr = inc.ended_at ? inc.ended_at.substring(11, 16) : "Em andamento";
+        const startStr = dbTimeToBrasilia(inc.started_at);
+        const endStr = inc.ended_at ? dbTimeToBrasilia(inc.ended_at) : "Em andamento";
 
         let durationStr = "N/A";
         if (inc.duration_sec) {

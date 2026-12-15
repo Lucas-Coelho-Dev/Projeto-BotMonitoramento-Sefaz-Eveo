@@ -28,7 +28,7 @@ import cron from "node-cron";
 import { config } from "./config";
 import { initDb, getIncidentsSince } from "./database";
 import { Notifier } from "./notifier";
-import { BaseMonitor, nowUtc, nowBrasilia } from "./monitors/BaseMonitor";
+import { BaseMonitor, nowUtc, nowBrasilia, dbTimeToBrasilia } from "./monitors/BaseMonitor";
 import { EveoMonitor } from "./monitors/EveoMonitor";
 import { SefazMonitor } from "./monitors/SefazMonitor";
 import { commands } from "./commands";
@@ -88,25 +88,57 @@ client.once("ready", async () => {
   ];
 
   // ── Ciclo de monitoramento ────────────────────────
+  // - Um monitor com erro não impede os outros (allSettled).
+  // - Se um ciclo demorar mais que o intervalo (retries + timeouts podem passar
+  //   de 60s), o próximo é pulado em vez de rodar em paralelo, o que
+  //   bagunçaria a contagem do anti-flapping.
+  let cycleRunning = false;
   const runChecks = async () => {
-    await Promise.all(monitors.map((m) => m.check()));
+    if (cycleRunning) {
+      logger.warn("Ciclo anterior ainda em andamento — pulando este ciclo.");
+      return;
+    }
+    cycleRunning = true;
+    try {
+      const results = await Promise.allSettled(monitors.map((m) => m.check()));
+      results.forEach((r, i) => {
+        if (r.status === "rejected") {
+          logger.error(`Falha no ciclo de ${monitors[i].displayName}: ${r.reason}`);
+        }
+      });
 
-    if (!startupReportSent) {
-      startupReportSent = true;
-      await sendReport(channel, "🚀 Bot iniciado");
+      if (!startupReportSent) {
+        startupReportSent = true;
+        await sendReport(channel, "🚀 Bot iniciado");
+      }
+    } catch (err) {
+      logger.error(`Erro no ciclo de monitoramento: ${err}`);
+    } finally {
+      cycleRunning = false;
     }
   };
 
-  await runChecks();
+  // O intervalo é agendado antes do primeiro ciclo: se o primeiro falhar,
+  // o monitoramento continua nos ciclos seguintes.
   setInterval(runChecks, config.CHECK_INTERVAL_MS);
+  await runChecks();
 
   // 13:00 Brasília = 16:00 UTC
-  cron.schedule("0 16 * * *", () => sendReport(channel, "📅 Relatório 13h"), { timezone: "UTC" });
+  cron.schedule("0 16 * * *", () => safely("Relatório 13h", () => sendReport(channel, "📅 Relatório 13h")), { timezone: "UTC" });
   // 18:00 Brasília = 21:00 UTC
-  cron.schedule("0 21 * * *", () => sendReport(channel, "📅 Relatório 18h"), { timezone: "UTC" });
+  cron.schedule("0 21 * * *", () => safely("Relatório 18h", () => sendReport(channel, "📅 Relatório 18h")), { timezone: "UTC" });
   // 09:00 Brasília = 12:00 UTC — relatório matinal
-  cron.schedule("0 12 * * *", () => sendMorningReport(channel), { timezone: "UTC" });
+  cron.schedule("0 12 * * *", () => safely("Relatório matinal", () => sendMorningReport(channel)), { timezone: "UTC" });
 });
+
+/** Executa uma tarefa agendada registrando o erro no log em vez de perdê-lo. */
+async function safely(name: string, task: () => Promise<void>): Promise<void> {
+  try {
+    await task();
+  } catch (err) {
+    logger.error(`Falha em "${name}": ${err}`);
+  }
+}
 
 // ── Relatório periódico ──────────────────────────────
 async function sendReport(channel: TextChannel, trigger: string): Promise<void> {
@@ -125,10 +157,15 @@ async function sendReport(channel: TextChannel, trigger: string): Promise<void> 
 
 // ── Relatório matinal de quedas noturnas ─────────────
 async function sendMorningReport(channel: TextChannel): Promise<void> {
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  yesterday.setHours(22, 0, 0, 0);
-  const sinceIso = yesterday.toISOString().replace("T", " ").substring(0, 19);
+  // 22:00 de ontem no horário de Brasília, convertido para UTC (formato do banco).
+  // Não depende do fuso do servidor (a VM roda em UTC).
+  const offsetH = config.TIMEZONE_OFFSET; // -3
+  const brNow = new Date(Date.now() + offsetH * 3600_000);
+  const since = new Date(Date.UTC(
+    brNow.getUTCFullYear(), brNow.getUTCMonth(), brNow.getUTCDate() - 1,
+    22 - offsetH, 0, 0
+  ));
+  const sinceIso = since.toISOString().replace("T", " ").substring(0, 19);
 
   const incidents = getIncidentsSince(sinceIso);
 
@@ -137,7 +174,7 @@ async function sendMorningReport(channel: TextChannel): Promise<void> {
     .setColor(incidents.length > 0 ? Colors.Gold : Colors.Green)
     .setTimestamp(nowUtc())
     .setDescription(
-      "Resumo dos incidentes entre **22:00 de ontem** e **08:00 de hoje**."
+      "Resumo dos incidentes desde **22:00 de ontem** (horário de Brasília)."
     );
 
   if (incidents.length === 0) {
@@ -148,8 +185,8 @@ async function sendMorningReport(channel: TextChannel): Promise<void> {
   } else {
     for (const inc of incidents.slice(0, 8)) {
       const emoji = inc.status === "offline" ? "🔴" : "⚠️";
-      const startStr = inc.started_at?.substring(11, 16) ?? "?";
-      const endStr = inc.ended_at ? inc.ended_at.substring(11, 16) : "Em andamento";
+      const startStr = dbTimeToBrasilia(inc.started_at);
+      const endStr = inc.ended_at ? dbTimeToBrasilia(inc.ended_at) : "Em andamento";
 
       let durationStr = "N/A";
       if (inc.duration_sec) {
@@ -193,8 +230,8 @@ client.on("messageCreate", async (msg: Message) => {
 });
 
 // ── Erros ─────────────────────────────────────────────
-process.on("unhandledRejection", console.error);
-process.on("uncaughtException", console.error);
+process.on("unhandledRejection", (reason) => logger.error(`unhandledRejection: ${reason}`));
+process.on("uncaughtException", (err) => logger.error(`uncaughtException: ${err.stack ?? err}`));
 
 // ── Login ─────────────────────────────────────────────
 client.login(config.DISCORD_TOKEN);
