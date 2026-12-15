@@ -47,6 +47,22 @@ export function nowBrasilia(): string {
   }).format(new Date());
 }
  
+/**
+ * Converte um timestamp salvo no banco ("YYYY-MM-DD HH:MM:SS", em UTC)
+ * para "HH:MM" no horário de Brasília. Usado nos relatórios de incidentes.
+ */
+export function dbTimeToBrasilia(dbUtc: string | null | undefined): string {
+  if (!dbUtc) return "?";
+  const d = new Date(dbUtc.replace(" ", "T") + "Z");
+  if (isNaN(d.getTime())) return "?";
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    hour:   "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+}
+
 /** Retorna Date atual em UTC (para setTimestamp do Discord — ele converte automaticamente). */
 export function nowUtc(): Date {
   return new Date();
@@ -86,7 +102,19 @@ export abstract class BaseMonitor {
   }
  
   async check(): Promise<void> {
-    const [rawStatus, responseMs, detail] = await this.fetchStatus();
+    let rawStatus: string;
+    let responseMs: number | null;
+    let detail: string;
+    try {
+      [rawStatus, responseMs, detail] = await this.fetchStatus();
+    } catch (err) {
+      // Um erro inesperado (ex.: formato da API mudou) não pode derrubar o ciclo
+      // dos outros monitores. Trata como "fontes indisponíveis" e registra no log.
+      this.log.error(`Erro inesperado ao verificar: ${err instanceof Error ? err.stack ?? err.message : String(err)}`);
+      rawStatus  = UNKNOWN;
+      responseMs = null;
+      detail     = `Erro interno na verificação: ${err instanceof Error ? err.message : String(err)}`.substring(0, 200);
+    }
     this._responseMs  = responseMs;
     this._lastChecked = nowBrasilia();
     this._detail      = detail || "";
